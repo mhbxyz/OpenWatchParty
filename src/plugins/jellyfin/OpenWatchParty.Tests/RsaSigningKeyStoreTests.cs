@@ -1,6 +1,7 @@
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Cryptography;
 using Microsoft.IdentityModel.Tokens;
+using OpenWatchParty.Plugin.Configuration;
 using OpenWatchParty.Plugin.Controllers;
 using Xunit;
 
@@ -73,6 +74,41 @@ public sealed class RsaSigningKeyStoreTests
                 Assert.Equal(
                     UnixFileMode.UserRead | UnixFileMode.UserWrite,
                     File.GetUnixFileMode(path));
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
+    public void EveryTokenRequestSignsWithTheActiveKey()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"owp-rsa-repeat-{Guid.NewGuid():N}");
+        try
+        {
+            var store = new RsaSigningKeyStore(Path.Combine(directory, "signing-key.json"));
+            var info = store.GetOrCreate();
+            store.Activate(info.Jwk.kid);
+            var config = new PluginConfiguration { JwtAudience = "OpenWatchParty", TokenTtlSeconds = 3600 };
+            var parameters = new TokenValidationParameters
+            {
+                IssuerSigningKey = new RsaSecurityKey(new RSAParameters
+                {
+                    Modulus = Base64UrlEncoder.DecodeBytes(info.Jwk.n),
+                    Exponent = Base64UrlEncoder.DecodeBytes(info.Jwk.e)
+                }),
+                ValidIssuer = info.Issuer,
+                ValidAudience = "OpenWatchParty",
+                ValidAlgorithms = [SecurityAlgorithms.RsaSha256]
+            };
+
+            // Each request loads the key again and disposes it after signing.
+            for (var request = 0; request < 4; request++)
+            {
+                var token = OpenWatchPartyController.GenerateJwtToken("user", "User", config, store);
+                new JwtSecurityTokenHandler().ValidateToken(token, parameters, out _);
             }
         }
         finally
