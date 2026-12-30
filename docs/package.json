@@ -19,7 +19,13 @@
   "devDependencies": {
     "@astrojs/check": "^0.9.12",
     "@types/node": "^26.6.5",
-    "cheerio": "^1.2.0",
+    "parse5": "^8.1.1",
     "typescript": "^6.0.3"
+  },
+  "overrides": {
+    "svgo": {
+      "css-select": "^7.0.0",
+      "css-what": "^8.1.0"
+    }
   }
 }

@@ -1,6 +1,6 @@
 import { readFile, readdir, stat } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
-import { load } from 'cheerio';
+import { parse } from 'parse5';
 
 const output = resolve('dist');
 const base = (process.env.SITE_BASE ?? '/').replace(/\/$/, '');
@@ -13,9 +13,19 @@ async function walk(directory) {
     if (entry.isDirectory()) await walk(path);
     else if (entry.name.endsWith('.html')) {
       const html = await readFile(path, 'utf8');
-      const document = load(html);
-      const ids = new Set(document('[id]').map((_, node) => document(node).attr('id')).get());
-      pages.set(path, { document, ids, html });
+      const ids = new Set();
+      const references = [];
+      const pending = [parse(html)];
+      while (pending.length) {
+        const node = pending.pop();
+        for (const { name, value } of node.attrs ?? []) {
+          if (name === 'id') ids.add(value);
+          if (value && ['href', 'src', 'poster'].includes(name)) references.push(value);
+        }
+        for (const child of node.childNodes ?? []) pending.push(child);
+        if (node.content) pending.push(node.content);
+      }
+      pages.set(path, { references, ids, html });
     }
   }
 }
@@ -31,12 +41,10 @@ async function targetFile(pathname) {
 
 await walk(output);
 let checked = 0;
-for (const [file, { document, html }] of pages) {
+for (const [file, { references, html }] of pages) {
   const route = file.slice(output.length).replace(/index\.html$/, '');
   const current = new URL(base + route, 'https://site.invalid');
   if (/\|\s*relative_url|\{%\s*(include|raw)/.test(html)) failures.add(`${route}: unconverted Jekyll markup`);
-  const references = document('[href], [src], [poster]').toArray().flatMap(node =>
-    ['href', 'src', 'poster'].map(attribute => document(node).attr(attribute)).filter(Boolean));
   for (const reference of references) {
     // Absolute URLs are deliberate external references, including release links.
     if (/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(reference)) continue;
